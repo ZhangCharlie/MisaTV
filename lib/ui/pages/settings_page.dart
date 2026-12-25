@@ -1661,8 +1661,9 @@ class SettingsPageState extends State<SettingsPage> {
                           onTap: () => _pickPlayerFit(context, app),
                         ),
                         if (!kIsWeb &&
-                            defaultTargetPlatform ==
-                                TargetPlatform.windows) ...[
+                            (defaultTargetPlatform == TargetPlatform.windows ||
+                                defaultTargetPlatform ==
+                                    TargetPlatform.linux)) ...[
                           _ActionRow(
                             icon: Icons.play_circle_outline_rounded,
                             title: '默认播放器',
