@@ -279,7 +279,7 @@ flutter run -d linux
 flutter build linux --release
 ```
 
-Linux 启动时会根据 `Xft.dpi` 自动设置 `GDK_SCALE`（144 DPI 及以上按 2 倍，288 DPI 及以上按 3 倍）。需要手动覆盖时设置 `MISA_UI_SCALE=1`、`2` 或 `3`。JAR / DEX 源在没有随包 JRE 时会优先复用系统 Java 17+（`JAVA_HOME` 或 PATH），只准备 dex2jar 与宿主库，不会重复下载 JRE。运行时准备脚本产出 `runtime/`，构建时会被复制到 `build/linux/x64/release/bundle/runtime/`。需要生成 deb 包时执行 `./tool/package_linux_deb.sh`，产物位于 `dist/misatv_<版本>_amd64.deb`。Linux 已从源码支持，但目前没有官方二进制发布或 CI 工作流。
+Linux 启动时会根据 `Xft.dpi` 自动设置 `GDK_SCALE`（144 DPI 及以上按 2 倍，288 DPI 及以上按 3 倍）。需要手动覆盖时设置 `MISA_UI_SCALE=1`、`2` 或 `3`。内置 MDK 播放器默认硬解优先（VAAPI / CUDA / VDPAU），可在「设置 → 视频渲染」手动选择解码器；也支持「内置播放器独立窗口」，关闭播放窗口不会退出主程序。JAR / DEX 源在没有随包 JRE 时会优先复用系统 Java 17+（`JAVA_HOME` 或 PATH），只准备 dex2jar 与宿主库，不会重复下载 JRE。运行时准备脚本产出 `runtime/`，构建时会被复制到 `build/linux/x64/release/bundle/runtime/`。需要生成 deb 包时执行 `./tool/package_linux_deb.sh`，产物位于 `dist/misatv_<版本>_amd64.deb`。Linux 已从源码支持，但目前没有官方二进制发布或 CI 工作流。
 
 Android 两个版本都需要在 Android SDK 中安装 NDK 28.2.13676358 和 CMake 3.22.1。请按目标架构准备 curl，再构建对应的 APK。
 

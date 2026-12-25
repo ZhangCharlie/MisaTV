@@ -25,6 +25,8 @@ void setupPlayerEngine([WindowsRender settings = const WindowsRender()]) {
       'platforms': <String>['windows', 'linux', 'macos'],
       if (Platform.isWindows && settings.decoder.order != null)
         'video.decoders': settings.decoder.order,
+      if (Platform.isLinux && settings.linuxDecoder.order != null)
+        'video.decoders': settings.linuxDecoder.order,
     },
   );
 }

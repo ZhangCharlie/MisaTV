@@ -21,7 +21,8 @@ const _channelControl = 'misa_player_control';
 bool _mainBridgeRegistered = false;
 bool _childControlRegistered = false;
 
-bool get supportsStandalonePlayerWindow => Platform.isWindows;
+bool get supportsStandalonePlayerWindow =>
+    Platform.isWindows || Platform.isLinux;
 
 /// 当前引擎所在的窗口参数（`misa-player:<载荷路径>`）；主窗口返回 null。
 ///
