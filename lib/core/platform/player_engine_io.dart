@@ -21,16 +21,22 @@ bool _mdkLogBridged = false;
 void _bridgeMdkLog() {
   if (_mdkLogBridged) return;
   _mdkLogBridged = true;
-  Logger.root.level = Level.INFO;
+  Logger.root.level = Level.ALL;
   Logger.root.onRecord.listen((LogRecord record) {
     if (record.loggerName != 'mdk') return;
     final text = record.message.trim();
     if (text.isEmpty) return;
+    final lower = text.toLowerCase();
     if (record.level >= Level.WARNING ||
-        text.toLowerCase().contains('decoder') ||
-        text.toLowerCase().contains('vaapi') ||
-        text.toLowerCase().contains('vdpau') ||
-        text.toLowerCase().contains('ffmpeg')) {
+        lower.contains('decoder') ||
+        lower.contains('vaapi') ||
+        lower.contains('vdpau') ||
+        lower.contains('drm') ||
+        lower.contains('interop') ||
+        lower.contains('copy') ||
+        lower.contains('vpp') ||
+        lower.contains('display') ||
+        lower.contains('fallback')) {
       AppLog.i('mdk', text);
     }
   });
