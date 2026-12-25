@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
@@ -20,6 +21,60 @@ const _channelControl = 'misa_player_control';
 
 bool _mainBridgeRegistered = false;
 bool _childControlRegistered = false;
+
+/// Linux 独立播放器使用单独进程，避免同进程多引擎的 GL/Impeller 冲突。
+/// 进程间通过 `player-windows/` 下的小 JSON 事件/命令文件通信。
+String? _linuxPlayerPayloadPath;
+Timer? _linuxIpcTimer;
+Map<String, Future<void> Function(Object?)>? _linuxBridgeHandlers;
+
+void setStandalonePlayerWindowPayloadPath(String path) {
+  _linuxPlayerPayloadPath = path;
+}
+
+Future<Directory> _linuxPlayerWindowDir() async {
+  final support = await getApplicationSupportDirectory();
+  final dir = Directory(p.join(support.path, 'player-windows'));
+  await dir.create(recursive: true);
+  return dir;
+}
+
+Future<void> _linuxSendEvent(
+  String payload,
+  String method,
+  Object? arguments,
+) async {
+  try {
+    final name =
+        '${p.basenameWithoutExtension(payload)}-${DateTime.now().microsecondsSinceEpoch}-$pid.event.json';
+    final file = File(p.join(p.dirname(payload), name));
+    await file.writeAsString(
+      jsonEncode({'method': method, 'arguments': arguments}),
+      flush: true,
+    );
+  } catch (_) {}
+}
+
+Future<void> _linuxStartIpcPoller() async {
+  if (_linuxIpcTimer != null) return;
+  final dir = await _linuxPlayerWindowDir();
+  _linuxIpcTimer = Timer.periodic(const Duration(milliseconds: 700), (_) async {
+    final handlers = _linuxBridgeHandlers;
+    if (handlers == null) return;
+    try {
+      await for (final entity in dir.list()) {
+        if (entity is! File || !entity.path.endsWith('.event.json')) continue;
+        try {
+          final data =
+              jsonDecode(await entity.readAsString()) as Map<String, dynamic>;
+          await entity.delete();
+          final handler = handlers[data['method']?.toString()];
+          if (handler != null) await handler(data['arguments']);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  });
+}
 
 bool get supportsStandalonePlayerWindow =>
     Platform.isWindows || Platform.isLinux;
@@ -56,6 +111,15 @@ Future<bool> openStandalonePlayerWindow({
     );
     await File(path).writeAsString(payload.encode(), flush: true);
     AppLog.i('window', '准备创建独立播放器窗口 ${p.basename(path)}');
+    if (Platform.isLinux) {
+      final proc = await Process.start(Platform.resolvedExecutable, [
+        '--misa-player-window',
+        path,
+      ], mode: ProcessStartMode.detached);
+      await File('$path.pid').writeAsString('${proc.pid}', flush: true);
+      AppLog.i('window', '已以独立进程启动播放器 pid=${proc.pid}');
+      return true;
+    }
     await WindowController.create(
       WindowConfiguration(
         arguments: '$standalonePlayerWindowArgPrefix$path',
@@ -84,39 +148,44 @@ Future<void> registerMainPlayerWindowBridge({
 }) async {
   if (!supportsStandalonePlayerWindow || _mainBridgeRegistered) return;
   _mainBridgeRegistered = true;
+  final handlers = <String, Future<void> Function(Object?)>{
+    'sync': (_) => onSync(),
+    'viewer-sync': (_) => (onViewerSync ?? onSync)(),
+    'closed': (_) => onClosed(),
+    'search': (args) async {
+      final keyword = args is Map
+          ? (args['keyword']?.toString() ?? '').trim()
+          : '';
+      if (keyword.isNotEmpty) await onSearch(keyword);
+    },
+  };
+  if (Platform.isLinux) {
+    _linuxBridgeHandlers = handlers;
+    await _linuxStartIpcPoller();
+    return;
+  }
   const channel = WindowMethodChannel(
     _channelToMain,
     mode: ChannelMode.unidirectional,
   );
   await channel.setMethodCallHandler((call) async {
-    switch (call.method) {
-      case 'sync':
-        await onSync();
-        return true;
-      case 'viewer-sync':
-        if (onViewerSync != null) {
-          await onViewerSync();
-        } else {
-          await onSync();
-        }
-        return true;
-      case 'closed':
-        await onClosed();
-        return true;
-      case 'search':
-        final keyword = call.arguments is Map
-            ? (call.arguments as Map)['keyword']?.toString() ?? ''
-            : '';
-        if (keyword.trim().isNotEmpty) await onSearch(keyword.trim());
-        return true;
-    }
-    return null;
+    final handler = handlers[call.method];
+    if (handler == null) return null;
+    await handler(call.arguments);
+    return true;
   });
 }
 
 /// 子窗口：把清理/同步消息发回主窗口。
 Future<void> notifyMainPlayerWindow(String method, {Object? arguments}) async {
   if (!supportsStandalonePlayerWindow) return;
+  if (Platform.isLinux) {
+    final payload = _linuxPlayerPayloadPath;
+    if (payload != null) {
+      await _linuxSendEvent(payload, method, arguments);
+    }
+    return;
+  }
   try {
     const channel = WindowMethodChannel(
       _channelToMain,
@@ -130,9 +199,8 @@ Future<void> notifyMainPlayerWindow(String method, {Object? arguments}) async {
 
 /// 子窗口：配置窗口并显示。
 ///
-/// 播放器页自带一整条顶栏（标题 + 返回 + 画面控制），而且那一行本身就是窗口
-/// 拖拽区，所以子窗口不挂系统标题栏：留着会白占一行高度，还多出一套和播放器
-/// 顶栏重复的按钮。边框也一起去掉，改成 Flutter 自绘的边缘缩放（见 `windowFrame`）。
+/// Windows 隐藏系统标题栏并使用 Flutter 自绘拖拽；Linux 保留 GTK 系统标题栏，
+/// 避免无边框又没自绘拖拽导致窗口无法移动。
 Future<void> setupStandalonePlayerWindow({required String title}) async {
   if (!supportsStandalonePlayerWindow) return;
   try {
@@ -168,6 +236,20 @@ Future<void> registerPlayerWindowControls({
 }) async {
   if (!supportsStandalonePlayerWindow || _childControlRegistered) return;
   _childControlRegistered = true;
+  if (Platform.isLinux) {
+    final payload = _linuxPlayerPayloadPath;
+    if (payload != null) {
+      final cmd = File('$payload.cmd');
+      Timer.periodic(const Duration(milliseconds: 500), (_) async {
+        if (!cmd.existsSync()) return;
+        try {
+          await cmd.delete();
+        } catch (_) {}
+        await onClose();
+      });
+    }
+    return;
+  }
   const channel = WindowMethodChannel(
     _channelControl,
     mode: ChannelMode.unidirectional,
@@ -190,6 +272,9 @@ Future<void> registerPlayerWindowControls({
 /// 子窗口清理完成后真正关窗。
 Future<void> closeStandalonePlayerWindowNow() async {
   if (!supportsStandalonePlayerWindow) return;
+  if (Platform.isLinux) {
+    exit(0);
+  }
   try {
     await windowManager.setPreventClose(false);
     await windowManager.close();
@@ -199,6 +284,30 @@ Future<void> closeStandalonePlayerWindowNow() async {
 /// 主窗口退出 / 重开播前：关掉所有独立播放器窗口。
 Future<void> closeAllStandalonePlayerWindows() async {
   if (!supportsStandalonePlayerWindow) return;
+  if (Platform.isLinux) {
+    final dir = await _linuxPlayerWindowDir();
+    final pidFiles = (await dir.list().toList())
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.pid'))
+        .toList();
+    for (final pidFile in pidFiles) {
+      final payload = pidFile.path.substring(0, pidFile.path.length - 4);
+      try {
+        await File('$payload.cmd').writeAsString('close', flush: true);
+      } catch (_) {}
+      try {
+        final pid = int.parse((await pidFile.readAsString()).trim());
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        if (Process.killPid(pid, ProcessSignal.sigterm)) {
+          // 子进程已收到退出信号
+        }
+      } catch (_) {}
+      try {
+        await pidFile.delete();
+      } catch (_) {}
+    }
+    return;
+  }
   List<WindowController> windows;
   try {
     windows = await WindowController.getAll();
@@ -261,7 +370,10 @@ Future<void> _prunePayloads(Directory dir) async {
   try {
     final now = DateTime.now();
     await for (final entity in dir.list()) {
-      if (entity is! File || !entity.path.toLowerCase().endsWith('.json')) {
+      if (entity is! File ||
+          (!entity.path.endsWith('.json') &&
+              !entity.path.endsWith('.pid') &&
+              !entity.path.endsWith('.cmd'))) {
         continue;
       }
       try {

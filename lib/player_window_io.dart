@@ -55,6 +55,7 @@ Future<void> runStandalonePlayerWindow(String payloadPath) async {
     await migrateLegacySupportDir(supportPath);
   }
   await AppLog.init(supportDir: supportPath);
+  setStandalonePlayerWindowPayloadPath(payloadPath);
   AppLog.i('window', '独立播放器窗口入口 payload=$payloadPath');
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
