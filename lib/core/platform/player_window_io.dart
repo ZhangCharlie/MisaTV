@@ -55,6 +55,7 @@ Future<bool> openStandalonePlayerWindow({
       'session-${DateTime.now().microsecondsSinceEpoch}.json',
     );
     await File(path).writeAsString(payload.encode(), flush: true);
+    AppLog.i('window', '准备创建独立播放器窗口 ${p.basename(path)}');
     await WindowController.create(
       WindowConfiguration(
         arguments: '$standalonePlayerWindowArgPrefix$path',
@@ -135,6 +136,7 @@ Future<void> notifyMainPlayerWindow(String method, {Object? arguments}) async {
 Future<void> setupStandalonePlayerWindow({required String title}) async {
   if (!supportsStandalonePlayerWindow) return;
   try {
+    final isLinux = Platform.isLinux;
     await windowManager.ensureInitialized();
     await windowManager.setPreventClose(true);
     setAppWindowMinimumSize(_standaloneMinimumSize);
@@ -144,15 +146,17 @@ Future<void> setupStandalonePlayerWindow({required String title}) async {
       center: true,
       title: title,
       backgroundColor: Colors.black,
-      titleBarStyle: TitleBarStyle.hidden,
+      // Linux 保留系统标题栏：可拖动、可关闭，避免无边框又没自绘拖拽。
+      titleBarStyle: isLinux ? TitleBarStyle.normal : TitleBarStyle.hidden,
       skipTaskbar: false,
-      windowButtonVisibility: false,
+      windowButtonVisibility: !isLinux,
     );
     await windowManager.waitUntilReadyToShow(options, () async {
-      await windowManager.setAsFrameless();
+      if (!isLinux) await windowManager.setAsFrameless();
       await windowManager.show();
       await windowManager.focus();
     });
+    AppLog.i('window', '独立播放器窗口初始化完成 title=$title linux=$isLinux');
   } catch (e, s) {
     AppLog.e('window', '独立播放器窗口初始化失败', e, s);
   }
