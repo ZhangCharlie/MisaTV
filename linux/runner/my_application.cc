@@ -31,6 +31,18 @@ static void my_application_activate(GApplication* application) {
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gtk_window_set_default_size(window, 1280, 720);
 
+  // Keep the GTK application alive for the lifetime of the main window.
+  // Without this explicit hold, closing a desktop_multi_window child window
+  // can drop the last GApplication reference and terminate the whole process.
+  g_application_hold(application);
+  g_signal_connect_swapped(
+      window, "destroy",
+      G_CALLBACK(+[](GApplication* app) {
+        std::fprintf(stderr, "[linux-multi-window] main window destroyed\n");
+        g_application_release(app);
+      }),
+      application);
+
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and
   // allow additional widgets to be added to the title bar.
