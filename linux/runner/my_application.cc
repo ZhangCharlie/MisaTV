@@ -78,13 +78,6 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
-  // Register all plugins for windows created by desktop_multi_window, so
-  // fvp / window_manager work in the standalone player window on Linux too.
-  desktop_multi_window_plugin_set_window_created_callback([](FlPluginRegistry* registry) {
-    std::fprintf(stderr, "[linux-multi-window] child window created, registering plugins\n");
-    fl_register_plugins(registry);
-  });
-
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 

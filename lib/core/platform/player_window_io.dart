@@ -58,6 +58,15 @@ Future<void> _linuxSendEvent(
 Future<void> _linuxStartIpcPoller() async {
   if (_linuxIpcTimer != null) return;
   final dir = await _linuxPlayerWindowDir();
+  AppLog.i('window', 'Linux IPC 轮询已启动');
+  // 清理上次异常退出遗留的事件，避免启动后重复触发旧同步。
+  final cutoff = DateTime.now().subtract(const Duration(minutes: 10));
+  await for (final entity in dir.list()) {
+    if (entity is! File || !entity.path.endsWith('.event.json')) continue;
+    try {
+      if ((await entity.lastModified()).isBefore(cutoff)) await entity.delete();
+    } catch (_) {}
+  }
   _linuxIpcTimer = Timer.periodic(const Duration(milliseconds: 700), (_) async {
     final handlers = _linuxBridgeHandlers;
     if (handlers == null) return;
@@ -112,10 +121,12 @@ Future<bool> openStandalonePlayerWindow({
     await File(path).writeAsString(payload.encode(), flush: true);
     AppLog.i('window', '准备创建独立播放器窗口 ${p.basename(path)}');
     if (Platform.isLinux) {
+      // Normal 模式在 Linux 上走 posix_spawn，避免从 GTK/GL 多线程进程 fork
+      // 导致主进程偶发崩溃；播放器进程不需要 detached。
       final proc = await Process.start(Platform.resolvedExecutable, [
         '--misa-player-window',
         path,
-      ], mode: ProcessStartMode.detached);
+      ], mode: ProcessStartMode.normal);
       await File('$path.pid').writeAsString('${proc.pid}', flush: true);
       AppLog.i('window', '已以独立进程启动播放器 pid=${proc.pid}');
       return true;
