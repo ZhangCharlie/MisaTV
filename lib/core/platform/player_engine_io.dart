@@ -3,6 +3,7 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/services.dart';
 import 'package:fvp/fvp.dart' as fvp;
+import 'package:logging/logging.dart' show Level, Logger, LogRecord;
 // FVP 0.39.1 只在内部接口暴露创建纹理时的实际像素尺寸。
 // ignore: implementation_imports
 import 'package:fvp/src/fvp_method_channel.dart';
@@ -10,8 +11,30 @@ import 'package:fvp/src/fvp_method_channel.dart';
 import 'package:fvp/src/fvp_platform_interface.dart';
 
 import '../../models/windows_render.dart';
+import '../logging/app_log.dart';
 
 WindowsRender activeWindowsRender = const WindowsRender();
+bool _mdkLogBridged = false;
+
+/// 把 fvp 转发到 Dart `Logger('mdk')` 的 MDK 日志接入应用日志，
+/// 便于确认 Linux 实际用的是 VAAPI 硬解还是 FFmpeg 软解。
+void _bridgeMdkLog() {
+  if (_mdkLogBridged) return;
+  _mdkLogBridged = true;
+  Logger.root.level = Level.INFO;
+  Logger.root.onRecord.listen((LogRecord record) {
+    if (record.loggerName != 'mdk') return;
+    final text = record.message.trim();
+    if (text.isEmpty) return;
+    if (record.level >= Level.WARNING ||
+        text.toLowerCase().contains('decoder') ||
+        text.toLowerCase().contains('vaapi') ||
+        text.toLowerCase().contains('vdpau') ||
+        text.toLowerCase().contains('ffmpeg')) {
+      AppLog.i('mdk', text);
+    }
+  });
+}
 
 /// 每个引擎仅在启动时注册。播放中重新注册会丢失现有控制器的映射。
 void setupPlayerEngine([WindowsRender settings = const WindowsRender()]) {
@@ -20,6 +43,9 @@ void setupPlayerEngine([WindowsRender settings = const WindowsRender()]) {
     activeWindowsRender = settings;
     FvpPlatform.instance = _WindowsTextures(settings);
   }
+  if (Platform.isLinux) {
+    _bridgeMdkLog();
+  }
   fvp.registerWith(
     options: <String, dynamic>{
       'platforms': <String>['windows', 'linux', 'macos'],
@@ -27,6 +53,8 @@ void setupPlayerEngine([WindowsRender settings = const WindowsRender()]) {
         'video.decoders': settings.decoder.order,
       if (Platform.isLinux && settings.linuxDecoder.order != null)
         'video.decoders': settings.linuxDecoder.order,
+      if (Platform.isLinux)
+        'global': <String, Object>{'DRMDevice': '/dev/dri/renderD128'},
     },
   );
 }

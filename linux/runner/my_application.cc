@@ -14,6 +14,7 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  bool player_window;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -55,9 +56,10 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_title(window, "MisaTV");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
-  // Flutter 3.47+ Linux Impeller opens an extra EGL context that conflicts
-  // with GTK3 and desktop_multi_window child engines. Fall back to Skia here.
-  fl_dart_project_set_enable_impeller(project, FALSE);
+  // Main window keeps Skia to avoid the GTK3/EGL conflict seen with Impeller.
+  // Standalone player runs in its own process, where Impeller is safe and
+  // gives cheaper UI/video texture compositing.
+  fl_dart_project_set_enable_impeller(project, self->player_window ? TRUE : FALSE);
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 
@@ -88,6 +90,13 @@ static gboolean my_application_local_command_line(GApplication* application,
   MyApplication* self = MY_APPLICATION(application);
   // Strip out the first argument as it is the binary name.
   self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  self->player_window = false;
+  for (gchar** arg = self->dart_entrypoint_arguments; arg != nullptr && *arg != nullptr; ++arg) {
+    if (g_strcmp0(*arg, "--misa-player-window") == 0) {
+      self->player_window = true;
+      break;
+    }
+  }
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {
