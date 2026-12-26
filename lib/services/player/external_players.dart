@@ -219,6 +219,7 @@ List<String> linuxMpvEnvironmentArgs(Map<String, String> env) {
         'vulkanIcd=$hasVulkanIcd gpuApi=$gpuApi',
   );
   return [
+    '--no-terminal',
     '--vo=gpu',
     '--gpu-api=$gpuApi',
     if (hasVaapiNode && hasVaapiDriver) '--hwdec=vaapi-copy',
@@ -267,7 +268,14 @@ bool launchExternalPlayer(
           ? ProcessStartMode.normal
           : ProcessStartMode.detached,
     ).then(
-      (_) {},
+      (proc) {
+        // Dart 会为子进程建 stdout/stderr 管道；不排空的话管道约 64KB 写满后
+        // mpv 会阻塞在 anon_pipe_write，停止读取中继流，表现为「跑一会卡死」。
+        if (Platform.isLinux) {
+          proc.stdout.listen((_) {});
+          proc.stderr.listen((_) {});
+        }
+      },
       onError: (Object e) {
         // 以前这里把错误整个吞掉，函数还会返回 true —— UI 认为成功、不回退、
         // 也不提示，用户看到的就是「点了没反应」。现在交回调用方处理。
