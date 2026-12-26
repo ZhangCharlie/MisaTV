@@ -196,7 +196,9 @@ bool launchExternalPlayer(
   // Linux 上 mpv 直接走 VAAPI 输出到自己的 GPU 窗口，绕开 Flutter 合成。
   final args = <String>[
     if (Platform.isLinux && externalPlayerKind(path) == 'mpv') ...[
-      '--hwdec=vaapi',
+      // 本机 ffmpeg/mpv 下 --hwdec=vaapi 会在 vaapi[nv12]->vaapi[bgr0]
+      // 自动转换时失败（蓝屏）；vaapi-copy 仍是 VAAPI 硬解，且 gpu VO 正常出图。
+      '--hwdec=vaapi-copy',
       '--vo=gpu',
     ],
     ...extraArgs,
