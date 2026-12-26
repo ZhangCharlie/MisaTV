@@ -176,7 +176,7 @@ List<String> externalSeekArgs(String playerId, int seconds) {
 /// - `--hwdec=vaapi` 在本机 FFmpeg/mpv 上会 `vaapi[nv12] -> vaapi[bgr0]`
 ///   滤镜失败导致蓝屏；有 VAAPI 驱动时用 `vaapi-copy`（仍是 VAAPI 硬解）。
 List<String> linuxMpvEnvironmentArgs(Map<String, String> env) {
-  bool _existsWhere(List<String> dirs, bool Function(FileSystemEntity e) test) {
+  bool existsWhere(List<String> dirs, bool Function(FileSystemEntity e) test) {
     for (final dir in dirs) {
       try {
         final d = Directory(dir);
@@ -187,10 +187,10 @@ List<String> linuxMpvEnvironmentArgs(Map<String, String> env) {
     return false;
   }
 
-  final hasVaapiNode = _existsWhere(const [
+  final hasVaapiNode = existsWhere(const [
     '/dev/dri',
   ], (e) => e.path.contains('renderD'));
-  final hasVaapiDriver = _existsWhere(
+  final hasVaapiDriver = existsWhere(
     const ['/usr/lib/x86_64-linux-gnu/dri', '/usr/lib/dri', '/usr/lib64/dri'],
     (e) {
       final name = e.path.toLowerCase();
@@ -201,7 +201,7 @@ List<String> linuxMpvEnvironmentArgs(Map<String, String> env) {
           name.contains('vaapi');
     },
   );
-  final hasVulkanIcd = _existsWhere(const [
+  final hasVulkanIcd = existsWhere(const [
     '/usr/share/vulkan/icd.d',
     '/etc/vulkan/icd.d',
   ], (e) => e.path.toLowerCase().endsWith('.json'));
