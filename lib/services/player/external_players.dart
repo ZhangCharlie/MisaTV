@@ -168,6 +168,63 @@ List<String> externalSeekArgs(String playerId, int seconds) {
   return const [];
 }
 
+/// 探测 Linux 图形环境，自动选择 mpv 的硬解与 GPU API。
+///
+/// - KWin X11 下 `--vo=gpu` 默认走 Vulkan(x11vk)，运行几分钟会因
+///   `Failed to create window pixmap (error code 8)` 卡死，因此 X11 强制 OpenGL。
+/// - Wayland 且存在 Vulkan ICD 时交给 Vulkan。
+/// - `--hwdec=vaapi` 在本机 FFmpeg/mpv 上会 `vaapi[nv12] -> vaapi[bgr0]`
+///   滤镜失败导致蓝屏；有 VAAPI 驱动时用 `vaapi-copy`（仍是 VAAPI 硬解）。
+List<String> linuxMpvEnvironmentArgs(Map<String, String> env) {
+  bool _existsWhere(List<String> dirs, bool Function(FileSystemEntity e) test) {
+    for (final dir in dirs) {
+      try {
+        final d = Directory(dir);
+        if (!d.existsSync()) continue;
+        if (d.listSync().any(test)) return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  final hasVaapiNode = _existsWhere(const [
+    '/dev/dri',
+  ], (e) => e.path.contains('renderD'));
+  final hasVaapiDriver = _existsWhere(
+    const ['/usr/lib/x86_64-linux-gnu/dri', '/usr/lib/dri', '/usr/lib64/dri'],
+    (e) {
+      final name = e.path.toLowerCase();
+      return name.contains('ihd') ||
+          name.contains('i965') ||
+          name.contains('radeonsi') ||
+          name.contains('nouveau') ||
+          name.contains('vaapi');
+    },
+  );
+  final hasVulkanIcd = _existsWhere(const [
+    '/usr/share/vulkan/icd.d',
+    '/etc/vulkan/icd.d',
+  ], (e) => e.path.toLowerCase().endsWith('.json'));
+  final wayland =
+      (env['WAYLAND_DISPLAY'] ?? '').isNotEmpty ||
+      env['XDG_SESSION_TYPE'] == 'wayland';
+  final x11 =
+      env['XDG_SESSION_TYPE'] == 'x11' || (env['DISPLAY'] ?? '').isNotEmpty;
+  final gpuApi = wayland && hasVulkanIcd ? 'vulkan' : 'opengl';
+
+  AppLog.i(
+    'external',
+    'Linux mpv 环境探测 session=${env['XDG_SESSION_TYPE'] ?? 'unknown'} '
+        'x11=$x11 wayland=$wayland vaapi=${hasVaapiNode && hasVaapiDriver} '
+        'vulkanIcd=$hasVulkanIcd gpuApi=$gpuApi',
+  );
+  return [
+    '--vo=gpu',
+    '--gpu-api=$gpuApi',
+    if (hasVaapiNode && hasVaapiDriver) '--hwdec=vaapi-copy',
+  ];
+}
+
 /// 拉起外部播放器（分离进程：应用退出不带走播放器）。
 ///
 /// 返回 false 只代表「参数层面就没法启动」（非 Windows / 文件不存在 / 同步抛错）。
@@ -193,14 +250,11 @@ bool launchExternalPlayer(
     AppLog.w('external', '播放器文件不存在：$path');
     return false;
   }
-  // Linux 上 mpv 直接走 VAAPI 输出到自己的 GPU 窗口，绕开 Flutter 合成。
+  // Linux 上 mpv 直接输出到自己的 GPU 窗口，绕开 Flutter 合成；
+  // 按运行时环境自动选 OpenGL/Vulkan 与 VAAPI 硬解。
   final args = <String>[
-    if (Platform.isLinux && externalPlayerKind(path) == 'mpv') ...[
-      // 本机 ffmpeg/mpv 下 --hwdec=vaapi 会在 vaapi[nv12]->vaapi[bgr0]
-      // 自动转换时失败（蓝屏）；vaapi-copy 仍是 VAAPI 硬解，且 gpu VO 正常出图。
-      '--hwdec=vaapi-copy',
-      '--vo=gpu',
-    ],
+    if (Platform.isLinux && externalPlayerKind(path) == 'mpv')
+      ...linuxMpvEnvironmentArgs(Platform.environment),
     ...extraArgs,
     url,
   ];
