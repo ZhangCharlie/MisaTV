@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/logging/app_log.dart';
 import '../core/platform/player_window.dart';
 import '../models/live.dart';
 import '../models/site_config.dart';
@@ -31,15 +32,22 @@ Future<void> openVodPlayer(
   bool rootNavigator = false,
   bool forceEmbedded = false,
 }) async {
+  AppLog.i(
+    'player',
+    'openVodPlayer default=${app.playerSettings.defaultPlayer} '
+        'popOut=${app.playerSettings.popOutPlayer} '
+        'forceEmbedded=$forceEmbedded '
+        'initialPlay=${session.initialPlay != null}',
+  );
   final historyIndex = session.persistentEpisodeIndex(
     session.episodes,
     session.episodeIndex,
   );
   // 一起看观众必须用内嵌播放器：外部播放器 / 独立窗口没有房间状态监听，
   // 进度不会跟随房主，聊天和成员管理也不在。
-  if (!forceEmbedded &&
-      !shouldUseStandalonePlayer(app) &&
-      session.initialPlay != null) {
+  // 默认外部播放器（如系统 mpv）优先于独立内置窗口：用户选了外部播放器
+  // 就不该被独立窗口开关截胡。
+  if (!forceEmbedded && session.initialPlay != null) {
     final opened = await DefaultExternalPlayer.tryOpen(
       app: app,
       site: session.site,
