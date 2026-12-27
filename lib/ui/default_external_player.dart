@@ -39,11 +39,6 @@ class DefaultExternalPlayer {
     void Function(String message)? onMessage,
     bool Function()? isAlive,
   }) async {
-    // Linux 默认使用内置 libmpv 内联内核（PlayerPage），不走外部 mpv 进程。
-    if (Platform.isLinux) {
-      AppLog.i('external', 'Linux 使用内置 libmpv 内联播放器，跳过外部播放器');
-      return false;
-    }
     final setting = app.playerSettings.defaultPlayer;
     // 外部播放器「点了没反应」时日志是唯一排查依据：把每一步决策都记下来，
     // 排查时直接搜 `[external]`。
@@ -108,7 +103,7 @@ class DefaultExternalPlayer {
     }
 
     final isMpv = normalized == kDefaultPlayerYaozhiMpv;
-    final customPath = app.playerSettings.defaultCustomPlayerPathValue;
+    var customPath = app.playerSettings.defaultCustomPlayerPathValue;
     var playerName = isMpv
         ? 'Yaozhi MPV'
         : externalPlayerDisplayName(customPath);
@@ -136,24 +131,12 @@ class DefaultExternalPlayer {
 
     if (!(isAlive?.call() ?? true)) return false;
     try {
-      if (isMpv) {
-        if (Platform.isLinux) {
-          final ok = launchExternalPlayer(
-            '/usr/bin/mpv',
-            playlist ?? source.url,
-            extraArgs: playlist == null
-                ? externalSeekArgs('mpv', seconds)
-                : const [],
-            onLaunchError: (e) => onMessage?.call('mpv 启动失败：$e'),
-          );
-          if (!ok) {
-            AppLog.w('external', 'Linux mpv 启动失败，回退内置播放器');
-            onMessage?.call('mpv 启动失败，已改用内置播放器');
-            return false;
-          }
-          AppLog.i('external', 'Linux mpv 已拉起（VAAPI 硬解）');
-          return true;
-        }
+      if (isMpv && Platform.isLinux) {
+        // Linux 默认使用系统 mpv 外部进程（稳定、流畅），与自定义播放器共用
+        // 启动 + recordHistory 路径，保证历史记录卡片正常生成。
+        customPath = '/usr/bin/mpv';
+        playerName = 'mpv (VAAPI 硬解)';
+      } else if (isMpv) {
         final exe = await MpvExtension.instance.executablePath;
         AppLog.i('external', 'MPV 可执行文件=$exe');
         if (exe.isEmpty) {
