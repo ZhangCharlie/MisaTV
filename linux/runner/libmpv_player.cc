@@ -198,7 +198,6 @@ struct _MpvTexture {
   int height;
   MpvPlayer* player;
   void* sw_buffer = nullptr;
-  uint8_t* sw_row_tmp = nullptr;
   size_t sw_capacity = 0;
   size_t sw_stride = 0;
   int sw_w = 0;
@@ -300,12 +299,8 @@ static gboolean mpv_texture_populate(FlTextureGL* texture, uint32_t* target,
   const size_t capacity = stride * static_cast<size_t>(h);
   if (self->sw_capacity < capacity) {
     std::free(self->sw_buffer);
-    std::free(self->sw_row_tmp);
     self->sw_buffer = nullptr;
-    self->sw_row_tmp = nullptr;
     if (posix_memalign(&self->sw_buffer, 64, capacity) != 0) return FALSE;
-    self->sw_row_tmp = static_cast<uint8_t*>(std::malloc(
-        static_cast<size_t>(w) * 4));
     self->sw_capacity = capacity;
   }
   self->sw_stride = stride;
@@ -323,17 +318,7 @@ static gboolean mpv_texture_populate(FlTextureGL* texture, uint32_t* target,
   };
   gApi.render_context_render(player->render_ctx, params);
 
-  // mpv SW renderer produces top-down RGBA; GL textures expect bottom-up.
   uint8_t* bytes = static_cast<uint8_t*>(self->sw_buffer);
-  const size_t row_bytes = static_cast<size_t>(w) * 4;
-  for (int y = 0; y < h / 2; ++y) {
-    uint8_t* top = bytes + static_cast<size_t>(y) * stride;
-    uint8_t* bottom = bytes + static_cast<size_t>(h - 1 - y) * stride;
-    std::memcpy(self->sw_row_tmp, top, row_bytes);
-    std::memcpy(top, bottom, row_bytes);
-    std::memcpy(bottom, self->sw_row_tmp, row_bytes);
-  }
-
   const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
   if (scissor) glDisable(GL_SCISSOR_TEST);
   glBindTexture(GL_TEXTURE_2D, self->texture_id);
@@ -351,9 +336,7 @@ static gboolean mpv_texture_populate(FlTextureGL* texture, uint32_t* target,
 static void mpv_texture_dispose(GObject* obj) {
   MpvTexture* self = MPV_TEXTURE(obj);
   std::free(self->sw_buffer);
-  std::free(self->sw_row_tmp);
   self->sw_buffer = nullptr;
-  self->sw_row_tmp = nullptr;
   self->sw_capacity = 0;
   G_OBJECT_CLASS(mpv_texture_parent_class)->dispose(obj);
 }
