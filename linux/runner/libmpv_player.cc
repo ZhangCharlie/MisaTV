@@ -220,6 +220,7 @@ struct MpvPlayer {
   std::atomic<int> width{1280};
   std::atomic<int> height{720};
   std::string uri;
+  guint frame_timer = 0;
 };
 
 struct EventPayload {
@@ -532,6 +533,10 @@ static bool ValueBool(FlValue* args, const char* key, bool fallback = false) {
 }
 
 static void DestroyPlayer(MpvPlayer* player) {
+  if (player->frame_timer != 0) {
+    g_source_remove(player->frame_timer);
+    player->frame_timer = 0;
+  }
   player->stopped.store(true);
   player->wake_cv.notify_one();
   if (player->event_thread.joinable()) player->event_thread.join();
@@ -684,6 +689,17 @@ static void mpv_plugin_handle_method_call(MpvPlugin* self,
             std::fprintf(stderr, "[libmpv] loadfile rc=%d uri=%s\n", load_rc,
                          active->uri.c_str());
             MpvRenderUpdate(active);
+            // Mark frames available on the GTK main thread so Flutter's
+            // FlTextureGL.populate() is reliably invoked on the raster thread.
+            active->frame_timer = g_timeout_add(
+                33,
+                [](gpointer data) -> gboolean {
+                  MpvPlayer* p = static_cast<MpvPlayer*>(data);
+                  if (p->stopped.load()) return G_SOURCE_REMOVE;
+                  MpvRenderUpdate(p);
+                  return G_SOURCE_CONTINUE;
+                },
+                active);
           }
           response = FL_METHOD_RESPONSE(
               fl_method_success_response_new(fl_value_new_int(id)));
