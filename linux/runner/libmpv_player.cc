@@ -84,6 +84,12 @@ struct mpv_event_property {
   void* data;
 };
 
+struct mpv_event_end_file {
+  int reason;
+  int error;
+  const char* path;
+};
+
 typedef void (*MpvRenderUpdateFn)(void* ctx);
 typedef void (*MpvWakeupFn)(void* ctx);
 
@@ -212,6 +218,7 @@ struct MpvPlayer {
   std::condition_variable wake_cv;
   std::atomic<int> width{1280};
   std::atomic<int> height{720};
+  std::string uri;
 };
 
 struct EventPayload {
@@ -353,6 +360,13 @@ static void MpvWakeup(void* ctx) {
   player->wake_cv.notify_one();
 }
 
+static std::string GetStringProp(mpv_handle* mpv, const char* name) {
+  char* raw = gApi.get_property_string(mpv, name);
+  std::string result = raw != nullptr ? raw : "";
+  if (raw != nullptr) gApi.free(raw);
+  return result;
+}
+
 static double GetDoubleProp(mpv_handle* mpv, const char* name) {
   double value = 0;
   gApi.get_property(mpv, name, kMpvFormatDouble, &value);
@@ -439,6 +453,15 @@ static void MpvEventLoop(MpvPlayer* player) {
         break;
       }
       case kMpvEventEndFile: {
+        mpv_event_end_file* ef =
+            static_cast<mpv_event_end_file*>(event->data);
+        const std::string file_error =
+            GetStringProp(player->mpv, "file-error");
+        std::fprintf(stderr,
+                     "[libmpv] end_file reason=%d error=%d file_error=%s\n",
+                     ef != nullptr ? ef->reason : -1,
+                     ef != nullptr ? ef->error : -1,
+                     file_error.c_str());
         EmitEvent(player, MakeEvent(player->native_id, "completed"));
         break;
       }
@@ -564,8 +587,25 @@ static void mpv_plugin_handle_method_call(MpvPlugin* self,
         gApi.set_option_string(player->mpv, "speed",
                                std::to_string(speed).c_str());
         if (loop) gApi.set_option_string(player->mpv, "loop-file", "inf");
-        if (uri[0] != '\0') {
-          gApi.set_option_string(player->mpv, "path", uri);
+        player->uri = uri;
+        FlValue* headers = fl_value_lookup_string(args, "headers");
+        if (headers != nullptr && IS_TYPE(headers, FL_VALUE_TYPE_MAP)) {
+          std::string header_fields;
+          const size_t count = fl_value_get_length(headers);
+          for (size_t i = 0; i < count; ++i) {
+            FlValue* key = fl_value_get_map_key(headers, i);
+            FlValue* val = fl_value_get_map_value(headers, i);
+            if (IS_TYPE(key, FL_VALUE_TYPE_STRING) &&
+                IS_TYPE(val, FL_VALUE_TYPE_STRING)) {
+              if (!header_fields.empty()) header_fields += "\n";
+              header_fields += std::string(fl_value_get_string(key)) + ": " +
+                               fl_value_get_string(val);
+            }
+          }
+          if (!header_fields.empty()) {
+            gApi.set_option_string(player->mpv, "http-header-fields",
+                                   header_fields.c_str());
+          }
         }
 
         mpv_opengl_init_params init_params{MpvGetProcAddress, nullptr, nullptr};
@@ -620,6 +660,14 @@ static void mpv_plugin_handle_method_call(MpvPlugin* self,
           active->texture_id = id;
           self->shared_texture->player = active;
           active->event_thread = std::thread(MpvEventLoop, active);
+          if (!active->uri.empty()) {
+            const char* load_args[] = {"loadfile", active->uri.c_str(),
+                                       "replace", nullptr};
+            const int load_rc =
+                gApi.command_async(active->mpv, 0, load_args);
+            std::fprintf(stderr, "[libmpv] loadfile rc=%d uri=%s\n", load_rc,
+                         active->uri.c_str());
+          }
           response = FL_METHOD_RESPONSE(
               fl_method_success_response_new(fl_value_new_int(id)));
         }

@@ -98,6 +98,7 @@ class LibMpvVideoPlayerPlatform extends VideoPlayerPlatform {
     try {
       final id = await _channel.invokeMethod<int>('create', {
         'uri': uri,
+        'headers': dataSource.httpHeaders,
         ..._envArgs(),
       });
       if (id == null) return null;
