@@ -85,8 +85,7 @@ Future<void> _linuxStartIpcPoller() async {
   });
 }
 
-bool get supportsStandalonePlayerWindow =>
-    Platform.isWindows || Platform.isLinux;
+bool get supportsStandalonePlayerWindow => Platform.isWindows;
 
 /// 当前引擎所在的窗口参数（`misa-player:<载荷路径>`）；主窗口返回 null。
 ///

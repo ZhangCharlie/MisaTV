@@ -100,6 +100,18 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
+# Bundle libmpv.so.2 so the Linux in-app player works without system mpv installed.
+find_library(LIBMPV_SO NAMES libmpv.so.2
+  PATHS /lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu
+  NO_DEFAULT_PATH)
+if(LIBMPV_SO)
+  get_filename_component(LIBMPV_REAL "${LIBMPV_SO}" REALPATH)
+  install(FILES "${LIBMPV_REAL}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    RENAME "libmpv.so.2" COMPONENT Runtime)
+else()
+  message(WARNING "libmpv.so.2 not found; Linux in-app mpv player will be unavailable")
+endif()
+
 foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
   install(FILES "${bundled_library}"
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"

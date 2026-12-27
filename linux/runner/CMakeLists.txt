@@ -9,6 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
+  "libmpv_player.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -25,5 +26,7 @@ target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::X11)
+target_link_libraries(${BINARY_NAME} PRIVATE ${CMAKE_DL_LIBS})
+target_link_libraries(${BINARY_NAME} PRIVATE GLESv2 EGL)
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

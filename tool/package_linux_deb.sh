@@ -88,7 +88,7 @@ Section: video
 Priority: optional
 Architecture: $ARCH
 Installed-Size: $INSTALLED_SIZE
-Depends: libc6, libstdc++6, libgtk-3-0, libglib2.0-0, libpango-1.0-0, libcairo2, libcairo-gobject2, libgdk-pixbuf-2.0-0, libatk1.0-0, libatk-bridge2.0-0, libatspi2.0-0, libharfbuzz0b, libepoxy0, libwayland-client0, libwayland-egl1, libfontconfig1, libx11-6, libxi6, libasound2, libpulse0, default-jre-headless, xdg-utils
+Depends: libc6, libstdc++6, libmpv2, libegl1, libgl1, libgtk-3-0, libglib2.0-0, libpango-1.0-0, libcairo2, libcairo-gobject2, libgdk-pixbuf-2.0-0, libatk1.0-0, libatk-bridge2.0-0, libatspi2.0-0, libharfbuzz0b, libepoxy0, libwayland-client0, libwayland-egl1, libfontconfig1, libx11-6, libxi6, libasound2, libpulse0, default-jre-headless, xdg-utils
 Recommends: aria2
 Maintainer: MisaTV Maintainers <misatv@example.invalid>
 Homepage: https://github.com/yagami-hue/MisaTV

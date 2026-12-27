@@ -3,44 +3,18 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/services.dart';
 import 'package:fvp/fvp.dart' as fvp;
-import 'package:logging/logging.dart' show Level, Logger, LogRecord;
 // FVP 0.39.1 只在内部接口暴露创建纹理时的实际像素尺寸。
 // ignore: implementation_imports
 import 'package:fvp/src/fvp_method_channel.dart';
 // ignore: implementation_imports
 import 'package:fvp/src/fvp_platform_interface.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import '../../models/windows_render.dart';
 import '../logging/app_log.dart';
+import 'libmpv_player_io.dart';
 
 WindowsRender activeWindowsRender = const WindowsRender();
-bool _mdkLogBridged = false;
-
-/// 把 fvp 转发到 Dart `Logger('mdk')` 的 MDK 日志接入应用日志，
-/// 便于确认 Linux 实际用的是 VAAPI 硬解还是 FFmpeg 软解。
-void _bridgeMdkLog() {
-  if (_mdkLogBridged) return;
-  _mdkLogBridged = true;
-  Logger.root.level = Level.ALL;
-  Logger.root.onRecord.listen((LogRecord record) {
-    if (record.loggerName != 'mdk') return;
-    final text = record.message.trim();
-    if (text.isEmpty) return;
-    final lower = text.toLowerCase();
-    if (record.level >= Level.WARNING ||
-        lower.contains('decoder') ||
-        lower.contains('vaapi') ||
-        lower.contains('vdpau') ||
-        lower.contains('drm') ||
-        lower.contains('interop') ||
-        lower.contains('copy') ||
-        lower.contains('vpp') ||
-        lower.contains('display') ||
-        lower.contains('fallback')) {
-      AppLog.i('mdk', text);
-    }
-  });
-}
 
 /// 每个引擎仅在启动时注册。播放中重新注册会丢失现有控制器的映射。
 void setupPlayerEngine([WindowsRender settings = const WindowsRender()]) {
@@ -50,7 +24,11 @@ void setupPlayerEngine([WindowsRender settings = const WindowsRender()]) {
     FvpPlatform.instance = _WindowsTextures(settings);
   }
   if (Platform.isLinux) {
-    _bridgeMdkLog();
+    // Linux 默认使用内置 libmpv 内核，绕开外部 mpv 进程与 MDK 合成开销；
+    // PlayerPage、画面比例、历史记录、弹幕字幕全部沿用原逻辑。
+    VideoPlayerPlatform.instance = LibMpvVideoPlayerPlatform();
+    AppLog.i('libmpv', 'Linux 默认播放器内核已切换为 libmpv');
+    return;
   }
   fvp.registerWith(
     options: <String, dynamic>{

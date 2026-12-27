@@ -175,7 +175,7 @@ List<String> externalSeekArgs(String playerId, int seconds) {
 /// - Wayland 且存在 Vulkan ICD 时交给 Vulkan。
 /// - `--hwdec=vaapi` 在本机 FFmpeg/mpv 上会 `vaapi[nv12] -> vaapi[bgr0]`
 ///   滤镜失败导致蓝屏；有 VAAPI 驱动时用 `vaapi-copy`（仍是 VAAPI 硬解）。
-List<String> linuxMpvEnvironmentArgs(Map<String, String> env) {
+Map<String, String> linuxMpvEnvironment(Map<String, String> env) {
   bool existsWhere(List<String> dirs, bool Function(FileSystemEntity e) test) {
     for (final dir in dirs) {
       try {
@@ -208,21 +208,31 @@ List<String> linuxMpvEnvironmentArgs(Map<String, String> env) {
   final wayland =
       (env['WAYLAND_DISPLAY'] ?? '').isNotEmpty ||
       env['XDG_SESSION_TYPE'] == 'wayland';
-  final x11 =
-      env['XDG_SESSION_TYPE'] == 'x11' || (env['DISPLAY'] ?? '').isNotEmpty;
   final gpuApi = wayland && hasVulkanIcd ? 'vulkan' : 'opengl';
+  final hasVaapi = hasVaapiNode && hasVaapiDriver;
+  return {
+    'gpuApi': gpuApi,
+    'hwdec': hasVaapi ? 'vaapi-copy' : 'no',
+    'wayland': '$wayland',
+    'vaapi': '$hasVaapi',
+    'vulkanIcd': '$hasVulkanIcd',
+    'session': env['XDG_SESSION_TYPE'] ?? 'unknown',
+  };
+}
 
+List<String> linuxMpvEnvironmentArgs(Map<String, String> env) {
+  final info = linuxMpvEnvironment(env);
   AppLog.i(
     'external',
-    'Linux mpv 环境探测 session=${env['XDG_SESSION_TYPE'] ?? 'unknown'} '
-        'x11=$x11 wayland=$wayland vaapi=${hasVaapiNode && hasVaapiDriver} '
-        'vulkanIcd=$hasVulkanIcd gpuApi=$gpuApi',
+    'Linux mpv 环境探测 session=${info['session']} '
+        'wayland=${info['wayland']} vaapi=${info['vaapi']} '
+        'vulkanIcd=${info['vulkanIcd']} gpuApi=${info['gpuApi']}',
   );
   return [
     '--no-terminal',
     '--vo=gpu',
-    '--gpu-api=$gpuApi',
-    if (hasVaapiNode && hasVaapiDriver) '--hwdec=vaapi-copy',
+    '--gpu-api=${info['gpuApi']}',
+    if (info['hwdec'] == 'vaapi-copy') '--hwdec=vaapi-copy',
   ];
 }
 

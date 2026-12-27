@@ -39,6 +39,11 @@ class DefaultExternalPlayer {
     void Function(String message)? onMessage,
     bool Function()? isAlive,
   }) async {
+    // Linux 默认使用内置 libmpv 内联内核（PlayerPage），不走外部 mpv 进程。
+    if (Platform.isLinux) {
+      AppLog.i('external', 'Linux 使用内置 libmpv 内联播放器，跳过外部播放器');
+      return false;
+    }
     final setting = app.playerSettings.defaultPlayer;
     // 外部播放器「点了没反应」时日志是唯一排查依据：把每一步决策都记下来，
     // 排查时直接搜 `[external]`。
