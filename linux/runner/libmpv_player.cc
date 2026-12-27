@@ -309,6 +309,23 @@ static gboolean mpv_texture_populate(FlTextureGL* texture, uint32_t* target,
                  self->texture_id, w, h);
   }
 
+  static bool logged_gl = false;
+  if (!logged_gl) {
+    logged_gl = true;
+    const GLubyte* version = glGetString(GL_VERSION);
+    const GLubyte* renderer = glGetString(GL_RENDERER);
+    std::fprintf(stderr, "[libmpv] GL_VERSION=%s GL_RENDERER=%s\n",
+                 version != nullptr ? reinterpret_cast<const char*>(version)
+                                    : "(unknown)",
+                 renderer != nullptr ? reinterpret_cast<const char*>(renderer)
+                                     : "(unknown)");
+  }
+
+  // mpv's OpenGL renderer expects a default VAO; Flutter's raster context may
+  // have one bound with attributes that make Mesa crash on vertex fetch.
+  GLint prev_vao = 0;
+  glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
+  if (prev_vao != 0) glBindVertexArray(0);
   const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
   if (scissor) glDisable(GL_SCISSOR_TEST);
 
@@ -327,6 +344,7 @@ static gboolean mpv_texture_populate(FlTextureGL* texture, uint32_t* target,
   gApi.render_context_render(player->render_ctx, params);
 
   if (scissor) glEnable(GL_SCISSOR_TEST);
+  if (prev_vao != 0) glBindVertexArray(static_cast<GLuint>(prev_vao));
 
   *target = GL_TEXTURE_2D;
   *name = self->texture_id;
@@ -637,15 +655,9 @@ static void mpv_plugin_handle_method_call(MpvPlugin* self,
         params.push_back({kMpvRenderParamApiType,
                           const_cast<char*>("opengl")});
         params.push_back({kMpvRenderParamOpenGLInitParams, &init_params});
-#if defined(GDK_WINDOWING_X11)
-        GdkDisplay* display = gdk_display_get_default();
-        if (display != nullptr && GDK_IS_X11_DISPLAY(display) &&
-            std::strcmp(gpu_api, "opengl") == 0) {
-          params.push_back(
-              {kMpvRenderParamX11Display,
-               gdk_x11_display_get_xdisplay(display)});
-        }
-#endif
+        // With vo=libmpv + vaapi-copy (RAM frames) no X11/Wayland display
+        // interop is needed; passing it can select GLX-specific VAAPI paths
+        // that crash Mesa inside Flutter's EGL raster context.
         params.push_back({0, nullptr});
         const int rc = gApi.render_context_create(&player->render_ctx,
                                                   player->mpv, params.data());
