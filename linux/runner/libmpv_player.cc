@@ -296,7 +296,7 @@ static gboolean mpv_texture_populate(FlTextureGL* texture, uint32_t* target,
                  self->texture_id, w, h);
   }
 
-  const size_t stride = ((static_cast<size_t>(w) * 4 + 63) / 64) * 64;
+  size_t stride = ((static_cast<size_t>(w) * 4 + 63) / 64) * 64;
   const size_t capacity = stride * static_cast<size_t>(h);
   if (self->sw_capacity < capacity) {
     std::free(self->sw_buffer);
