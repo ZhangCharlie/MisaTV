@@ -320,10 +320,8 @@ static gboolean mpv_texture_populate(FlTextureGL* texture, uint32_t* target,
   }
   mpv_opengl_fbo fbo{static_cast<int>(self->fbo), self->width, self->height,
                      GL_RGBA8};
-  int flip_y = 1;
   mpv_render_param params[] = {
       {kMpvRenderParamOpenGLFbo, &fbo},
-      {kMpvRenderParamFlipY, &flip_y},
       {0, nullptr},
   };
   gApi.render_context_render(player->render_ctx, params);
