@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -39,6 +40,10 @@ enum {
   kMpvRenderParamOpenGLFbo = 3,
   kMpvRenderParamFlipY = 4,
   kMpvRenderParamX11Display = 8,
+  kMpvRenderParamSwSize = 17,
+  kMpvRenderParamSwFormat = 18,
+  kMpvRenderParamSwStride = 19,
+  kMpvRenderParamSwPointer = 20,
 };
 
 struct mpv_opengl_init_params {
@@ -179,15 +184,6 @@ gboolean libmpv_player_is_available() {
   return gApi.Init() ? TRUE : FALSE;
 }
 
-static void* MpvGetProcAddress(void* ctx, const char* name) {
-  (void)ctx;
-  static void* (*egl_get_proc)(const char*) =
-      reinterpret_cast<void* (*)(const char*)>(
-          dlsym(RTLD_DEFAULT, "eglGetProcAddress"));
-  if (egl_get_proc != nullptr) return egl_get_proc(name);
-  return dlsym(RTLD_DEFAULT, name);
-}
-
 struct MpvPlayer;
 
 G_DECLARE_FINAL_TYPE(MpvTexture, mpv_texture, FL, MPV_TEXTURE, FlTextureGL)
@@ -201,6 +197,12 @@ struct _MpvTexture {
   int width;
   int height;
   MpvPlayer* player;
+  void* sw_buffer = nullptr;
+  uint8_t* sw_row_tmp = nullptr;
+  size_t sw_capacity = 0;
+  size_t sw_stride = 0;
+  int sw_w = 0;
+  int sw_h = 0;
 };
 
 G_DEFINE_TYPE(MpvTexture, mpv_texture, fl_texture_gl_get_type())
@@ -280,71 +282,64 @@ static gboolean mpv_texture_populate(FlTextureGL* texture, uint32_t* target,
   const int h = player->height.load();
   if (w <= 0 || h <= 0) return FALSE;
 
-  if (self->fbo == 0 || self->width != w || self->height != h) {
-    if (self->fbo != 0) {
-      glDeleteTextures(1, &self->texture_id);
-      glDeleteFramebuffers(1, &self->fbo);
-    }
-    GLint prev_fbo = 0;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
-    glGenFramebuffers(1, &self->fbo);
+  if (self->texture_id == 0 || self->width != w || self->height != h) {
+    if (self->texture_id != 0) glDeleteTextures(1, &self->texture_id);
     glGenTextures(1, &self->texture_id);
-    glBindFramebuffer(GL_FRAMEBUFFER, self->fbo);
     glBindTexture(GL_TEXTURE_2D, self->texture_id);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
                  GL_UNSIGNED_BYTE, nullptr);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           self->texture_id, 0);
-    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    glBindFramebuffer(GL_FRAMEBUFFER, prev_fbo);
-    if (status != GL_FRAMEBUFFER_COMPLETE) {
-      std::fprintf(stderr, "[libmpv] FBO incomplete: 0x%x\n", status);
-      return FALSE;
-    }
     self->width = w;
     self->height = h;
-    std::fprintf(stderr, "[libmpv] created FBO %u tex %u %dx%d\n", self->fbo,
+    std::fprintf(stderr, "[libmpv] created texture %u %dx%d\n",
                  self->texture_id, w, h);
   }
 
-  static bool logged_gl = false;
-  if (!logged_gl) {
-    logged_gl = true;
-    const GLubyte* version = glGetString(GL_VERSION);
-    const GLubyte* renderer = glGetString(GL_RENDERER);
-    std::fprintf(stderr, "[libmpv] GL_VERSION=%s GL_RENDERER=%s\n",
-                 version != nullptr ? reinterpret_cast<const char*>(version)
-                                    : "(unknown)",
-                 renderer != nullptr ? reinterpret_cast<const char*>(renderer)
-                                     : "(unknown)");
+  const size_t stride = ((static_cast<size_t>(w) * 4 + 63) / 64) * 64;
+  const size_t capacity = stride * static_cast<size_t>(h);
+  if (self->sw_capacity < capacity) {
+    std::free(self->sw_buffer);
+    std::free(self->sw_row_tmp);
+    self->sw_buffer = nullptr;
+    self->sw_row_tmp = nullptr;
+    if (posix_memalign(&self->sw_buffer, 64, capacity) != 0) return FALSE;
+    self->sw_row_tmp = static_cast<uint8_t*>(std::malloc(
+        static_cast<size_t>(w) * 4));
+    self->sw_capacity = capacity;
   }
+  self->sw_stride = stride;
+  self->sw_w = w;
+  self->sw_h = h;
 
-  // mpv's OpenGL renderer expects a default VAO; Flutter's raster context may
-  // have one bound with attributes that make Mesa crash on vertex fetch.
-  GLint prev_vao = 0;
-  glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
-  if (prev_vao != 0) glBindVertexArray(0);
-  const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
-  if (scissor) glDisable(GL_SCISSOR_TEST);
-
-  static bool logged_once = false;
-  if (!logged_once) {
-    logged_once = true;
-    std::fprintf(stderr, "[libmpv] populate first call %dx%d\n", self->width,
-                 self->height);
-  }
-  mpv_opengl_fbo fbo{static_cast<int>(self->fbo), self->width, self->height,
-                     GL_RGBA8};
+  int sw_size[2] = {w, h};
+  char sw_format[] = "rgb0";
   mpv_render_param params[] = {
-      {kMpvRenderParamOpenGLFbo, &fbo},
+      {kMpvRenderParamSwSize, sw_size},
+      {kMpvRenderParamSwFormat, sw_format},
+      {kMpvRenderParamSwStride, &stride},
+      {kMpvRenderParamSwPointer, self->sw_buffer},
       {0, nullptr},
   };
   gApi.render_context_render(player->render_ctx, params);
 
+  // mpv SW renderer produces top-down RGBA; GL textures expect bottom-up.
+  uint8_t* bytes = static_cast<uint8_t*>(self->sw_buffer);
+  const size_t row_bytes = static_cast<size_t>(w) * 4;
+  for (int y = 0; y < h / 2; ++y) {
+    uint8_t* top = bytes + static_cast<size_t>(y) * stride;
+    uint8_t* bottom = bytes + static_cast<size_t>(h - 1 - y) * stride;
+    std::memcpy(self->sw_row_tmp, top, row_bytes);
+    std::memcpy(top, bottom, row_bytes);
+    std::memcpy(bottom, self->sw_row_tmp, row_bytes);
+  }
+
+  const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+  if (scissor) glDisable(GL_SCISSOR_TEST);
+  glBindTexture(GL_TEXTURE_2D, self->texture_id);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE,
+                  bytes);
   if (scissor) glEnable(GL_SCISSOR_TEST);
-  if (prev_vao != 0) glBindVertexArray(static_cast<GLuint>(prev_vao));
 
   *target = GL_TEXTURE_2D;
   *name = self->texture_id;
@@ -354,6 +349,12 @@ static gboolean mpv_texture_populate(FlTextureGL* texture, uint32_t* target,
 }
 
 static void mpv_texture_dispose(GObject* obj) {
+  MpvTexture* self = MPV_TEXTURE(obj);
+  std::free(self->sw_buffer);
+  std::free(self->sw_row_tmp);
+  self->sw_buffer = nullptr;
+  self->sw_row_tmp = nullptr;
+  self->sw_capacity = 0;
   G_OBJECT_CLASS(mpv_texture_parent_class)->dispose(obj);
 }
 
@@ -650,14 +651,12 @@ static void mpv_plugin_handle_method_call(MpvPlugin* self,
           }
         }
 
-        mpv_opengl_init_params init_params{MpvGetProcAddress, nullptr, nullptr};
+        // Use libmpv's software renderer: mpv writes RGBA into a CPU buffer
+        // and Flutter only uploads it as a GL texture, avoiding Mesa driver
+        // crashes from mpv's OpenGL renderer inside Flutter's raster context.
+        // Hardware decoding (vaapi-copy) still applies to video decoding.
         std::vector<mpv_render_param> params;
-        params.push_back({kMpvRenderParamApiType,
-                          const_cast<char*>("opengl")});
-        params.push_back({kMpvRenderParamOpenGLInitParams, &init_params});
-        // With vo=libmpv + vaapi-copy (RAM frames) no X11/Wayland display
-        // interop is needed; passing it can select GLX-specific VAAPI paths
-        // that crash Mesa inside Flutter's EGL raster context.
+        params.push_back({kMpvRenderParamApiType, const_cast<char*>("sw")});
         params.push_back({0, nullptr});
         const int rc = gApi.render_context_create(&player->render_ctx,
                                                   player->mpv, params.data());
