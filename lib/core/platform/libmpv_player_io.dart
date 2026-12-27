@@ -119,7 +119,10 @@ class LibMpvVideoPlayerPlatform extends VideoPlayerPlatform {
   }
 
   @override
-  Widget buildView(int playerId) => Texture(textureId: playerId);
+  Widget buildView(int playerId) {
+    AppLog.i('libmpv', 'buildView textureId=$playerId');
+    return Texture(textureId: playerId);
+  }
 
   @override
   Stream<VideoEvent> videoEventsFor(int playerId) {

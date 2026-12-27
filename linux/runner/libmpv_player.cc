@@ -362,8 +362,13 @@ static void MpvRenderUpdate(void* ctx) {
     std::fprintf(stderr, "[libmpv] render update callback fired\n");
   }
   if (player->tex_registrar != nullptr && player->texture != nullptr) {
-    fl_texture_registrar_mark_texture_frame_available(
+    const gboolean ok = fl_texture_registrar_mark_texture_frame_available(
         player->tex_registrar, FL_TEXTURE(player->texture));
+    static int log_count = 0;
+    if (!ok || ++log_count == 1) {
+      std::fprintf(stderr, "[libmpv] mark_frame_available=%d id=%lld\n", ok,
+                   static_cast<long long>(player->texture_id));
+    }
   }
 }
 
@@ -669,8 +674,10 @@ static void mpv_plugin_handle_method_call(MpvPlugin* self,
           if (self->shared_texture == nullptr) {
             self->shared_texture = MPV_TEXTURE(
                 g_object_new(mpv_texture_get_type(), nullptr));
-            fl_texture_registrar_register_texture(
+            const gboolean reg_ok = fl_texture_registrar_register_texture(
                 self->tex_registrar, FL_TEXTURE(self->shared_texture));
+            std::fprintf(stderr, "[libmpv] register_texture=%d is_gl=%d\n",
+                         reg_ok, FL_IS_TEXTURE_GL(self->shared_texture));
           }
           const int64_t id =
               fl_texture_get_id(FL_TEXTURE(self->shared_texture));
