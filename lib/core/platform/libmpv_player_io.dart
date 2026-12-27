@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show Texture, Widget;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import '../../services/player/external_players.dart';
@@ -116,6 +117,9 @@ class LibMpvVideoPlayerPlatform extends VideoPlayerPlatform {
     _eventsByPlayer.remove(playerId)?.close();
     await _channel.invokeMethod<void>('dispose', {'playerId': playerId});
   }
+
+  @override
+  Widget buildView(int playerId) => Texture(textureId: playerId);
 
   @override
   Stream<VideoEvent> videoEventsFor(int playerId) {
