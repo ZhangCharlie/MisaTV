@@ -37,6 +37,7 @@ enum {
   kMpvRenderParamApiType = 1,
   kMpvRenderParamOpenGLInitParams = 2,
   kMpvRenderParamOpenGLFbo = 3,
+  kMpvRenderParamFlipY = 4,
   kMpvRenderParamX11Display = 8,
 };
 
@@ -310,10 +311,18 @@ static gboolean mpv_texture_populate(FlTextureGL* texture, uint32_t* target,
   const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
   if (scissor) glDisable(GL_SCISSOR_TEST);
 
+  static bool logged_once = false;
+  if (!logged_once) {
+    logged_once = true;
+    std::fprintf(stderr, "[libmpv] populate first call %dx%d\n", self->width,
+                 self->height);
+  }
   mpv_opengl_fbo fbo{static_cast<int>(self->fbo), self->width, self->height,
                      GL_RGBA8};
+  int flip_y = 1;
   mpv_render_param params[] = {
       {kMpvRenderParamOpenGLFbo, &fbo},
+      {kMpvRenderParamFlipY, &flip_y},
       {0, nullptr},
   };
   gApi.render_context_render(player->render_ctx, params);
@@ -346,6 +355,11 @@ static void mpv_texture_init(MpvTexture* self) {
 
 static void MpvRenderUpdate(void* ctx) {
   MpvPlayer* player = static_cast<MpvPlayer*>(ctx);
+  static bool logged_once = false;
+  if (!logged_once) {
+    logged_once = true;
+    std::fprintf(stderr, "[libmpv] render update callback fired\n");
+  }
   if (player->tex_registrar != nullptr && player->texture != nullptr) {
     fl_texture_registrar_mark_texture_frame_available(
         player->tex_registrar, FL_TEXTURE(player->texture));
@@ -385,6 +399,8 @@ static void RefreshVideoParams(MpvPlayer* player) {
     player->height.store(std::max(2, static_cast<int>(ih * scale)));
   }
   const double duration = GetDoubleProp(player->mpv, "duration");
+  std::fprintf(stderr, "[libmpv] video params %.0fx%.0f -> %dx%d duration=%.2f\n",
+               w, h, player->width.load(), player->height.load(), duration);
   g_autoptr(FlValue) extra = fl_value_new_map();
   fl_value_set_string_take(extra, "width",
                            fl_value_new_int(player->width.load()));
@@ -667,6 +683,7 @@ static void mpv_plugin_handle_method_call(MpvPlugin* self,
                 gApi.command_async(active->mpv, 0, load_args);
             std::fprintf(stderr, "[libmpv] loadfile rc=%d uri=%s\n", load_rc,
                          active->uri.c_str());
+            MpvRenderUpdate(active);
           }
           response = FL_METHOD_RESPONSE(
               fl_method_success_response_new(fl_value_new_int(id)));
