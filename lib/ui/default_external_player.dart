@@ -109,12 +109,11 @@ class DefaultExternalPlayer {
         : externalPlayerDisplayName(customPath);
 
     // 多集时把整份选集列表交给外部播放器（M3U 每项回指本机中继）。
+    // 带 headers 的源同样可以生成选集列表：当前集走已预热的直链，
+    // 其余集由 /ext/<token>/<index> 按需解析并重新带上 headers。
     final service = app.externalPlaylist;
     final playlist =
-        service == null ||
-            episodes.length < 2 ||
-            serverMedia ||
-            source.headers.isNotEmpty
+        service == null || episodes.length < 2 || serverMedia
         ? null
         : await service.createPlaylist(
             site: site,
