@@ -31,11 +31,12 @@ class DefaultExternalPlayer {
     required SourceBean site,
     required VodDetail detail,
     required String flag,
-    required int index,
+    int index,
     int? historyEpisodeIndex,
-    required List<Episode> episodes,
-    required PlayResult play,
+    List<Episode> episodes,
+    PlayResult? play,
     required int startMs,
+    Future<VodDetail?> Function()? loadFullDetail,
     void Function(String message)? onMessage,
     bool Function()? isAlive,
   }) async {
@@ -52,6 +53,23 @@ class DefaultExternalPlayer {
       AppLog.i('external', '设置为内置播放器，跳过外部播放器');
       return false;
     }
+    // 历史卡片「快速续播」通常只带一个合成集 + loadFullDetail，
+    // 先补齐完整选集，让外部 mpv 同样能选集/自动接下一集。
+    if (play == null && loadFullDetail != null) {
+      try {
+        final full = await loadFullDetail();
+        if (full != null && (isAlive?.call() ?? true)) {
+          final fullEpisodes = full.episodeList(flag);
+          if (fullEpisodes.isNotEmpty) {
+            episodes = fullEpisodes;
+            final histIdx = historyEpisodeIndex ?? index;
+            if (histIdx >= 0 && histIdx < episodes.length) index = histIdx;
+          }
+        }
+      } catch (e) {
+        AppLog.w('external', '外部播放器补全选集失败', e);
+      }
+    }
     final serverMedia = detail.sourceKey.startsWith('media:');
     if (serverMedia) {
       if (index < 0 || index >= episodes.length) return false;
@@ -62,6 +80,23 @@ class DefaultExternalPlayer {
         );
       } catch (_) {
         onMessage?.call('媒体服务器取流失败，改用内置播放器');
+        return false;
+      }
+    }
+    // 历史卡片 / 详情页未预设 initialPlay 时，按与内置播放器相同的口径解析出直链。
+    if (play == null) {
+      if (index < 0 || index >= episodes.length) return false;
+      try {
+        final resolved = await app.sourceService.resolvePlay(
+          site: site,
+          config: app.config ?? const SiteConfig(),
+          flag: flag,
+          rawUrl: episodes[index].url,
+          jarReady: app.jarReady,
+        );
+        play = await app.unwrapPlayPage(resolved);
+      } catch (e) {
+        AppLog.w('external', '外部播放器预解析播放地址失败', e);
         return false;
       }
     }

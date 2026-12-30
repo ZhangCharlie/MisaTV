@@ -47,7 +47,7 @@ Future<void> openVodPlayer(
   // 进度不会跟随房主，聊天和成员管理也不在。
   // 默认外部播放器（如系统 mpv）优先于独立内置窗口：用户选了外部播放器
   // 就不该被独立窗口开关截胡。
-  if (!forceEmbedded && session.initialPlay != null) {
+  if (!forceEmbedded) {
     final opened = await DefaultExternalPlayer.tryOpen(
       app: app,
       site: session.site,
@@ -56,8 +56,9 @@ Future<void> openVodPlayer(
       index: session.episodeIndex,
       historyEpisodeIndex: historyIndex,
       episodes: session.episodes,
-      play: session.initialPlay!,
+      play: session.initialPlay,
       startMs: session.startPositionMs,
+      loadFullDetail: session.loadFullDetail,
       onMessage: context.mounted ? (m) => _showPlayerMessage(context, m) : null,
       isAlive: () => context.mounted,
     );
